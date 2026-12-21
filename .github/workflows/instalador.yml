@@ -1,1 +1,38 @@
-.github/workflows/instalador.yml
+yaml
+name: Gerar instalador Windows
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Organizar pastas do projeto
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force app/static, windows | Out-Null
+          Move-Item main.py, db.py, poller.py, __init__.py app/
+          Move-Item index.html app/static/
+          Move-Item build.bat, config.ini, install-task.ps1, uninstall-task.ps1, installer.iss, run_server.py windows/
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Gerar executável e instalador
+        shell: cmd
+        run: windows\build.bat
+
+      - name: Publicar o instalador
+        uses: actions/upload-artifact@v4
+        with:
+          name: MonitorRede-Setup
+          path: dist/MonitorRede-Setup-*.exe
+          if-no-files-found: error
