@@ -1,0 +1,14 @@
+services:
+  monitor:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/srv/data
+    cap_add:
+      - NET_RAW          # necessário para o ping (ICMP)
+    environment:
+      MONITOR_INTERVAL: "30"
+      MONITOR_WARN_RTT: "100"
+      MONITOR_DOWN_AFTER: "2"

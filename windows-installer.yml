@@ -1,0 +1,29 @@
+name: Gerar instalador Windows
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Gerar executável e instalador
+        shell: cmd
+        run: windows\build.bat
+
+      - name: Publicar o instalador
+        uses: actions/upload-artifact@v4
+        with:
+          name: MonitorRede-Setup
+          path: dist/MonitorRede-Setup-*.exe
+          if-no-files-found: error

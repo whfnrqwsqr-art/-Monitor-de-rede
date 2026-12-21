@@ -1,0 +1,4 @@
+name,address,lat,lng,kind
+Core Centro,10.0.0.1,-23.550520,-46.633308,router
+Torre Norte - AP1,10.0.1.10,-23.520100,-46.640200,radio
+OLT Bairro Sul,10.0.2.1,-23.601200,-46.650800,olt

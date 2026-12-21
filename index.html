@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitor de rede</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root {
+    --up: #1f9d55; --warn: #e0a800; --down: #d64545; --unknown: #8a8f98;
+    --bg: #0f1419; --panel: #161c23; --line: #26303a; --text: #e6e9ec; --muted: #8b96a1;
+    --accent: #3b82f6;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  body { display: grid; grid-template-rows: 52px 1fr; grid-template-columns: 300px 1fr; }
+  header { grid-column: 1 / 3; display: flex; align-items: center; gap: 16px; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .counts { display: flex; gap: 12px; margin-left: 8px; }
+  .count { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+  .count b { color: var(--text); font-variant-numeric: tabular-nums; }
+  .dotmini { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .spacer { flex: 1; }
+  #conn { font-size: 12px; color: var(--muted); }
+  #conn.off { color: var(--down); }
+  button { font: inherit; cursor: pointer; border-radius: 6px; border: 1px solid var(--line); background: #1d252e; color: var(--text); padding: 6px 12px; }
+  button:hover { border-color: #3a4652; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: #ff8a8a; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  aside .search { padding: 12px; border-bottom: 1px solid var(--line); }
+  input, select { font: inherit; width: 100%; padding: 7px 9px; border-radius: 6px; border: 1px solid var(--line); background: #0f1419; color: var(--text); }
+  #list { overflow: auto; flex: 1; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .row:hover { background: #1b232c; }
+  .row .meta { flex: 1; min-width: 0; }
+  .row .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .sub { color: var(--muted); font-size: 12px; }
+  .row .rtt { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  #map { height: 100%; }
+  #map.adding { cursor: crosshair; }
+  #banner { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 1000; background: var(--accent); color: #fff; padding: 8px 14px; border-radius: 6px; display: none; }
+
+  /* Marcadores */
+  .dev-icon { background: none; border: none; }
+  .dot { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; color: #fff; font: 700 10px system-ui, sans-serif; }
+  .s-up { background: var(--up); } .s-warn { background: var(--warn); } .s-down { background: var(--down); } .s-unknown { background: var(--unknown); }
+  .dot.s-down { animation: pulse 1.4s infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(214,69,69,.7); } 70% { box-shadow: 0 0 0 12px rgba(214,69,69,0); } 100% { box-shadow: 0 0 0 0 rgba(214,69,69,0); } }
+  @media (prefers-reduced-motion: reduce) { .dot.s-down { animation: none; } }
+
+  /* Popup */
+  .leaflet-popup-content { margin: 12px 14px; min-width: 250px; color: #1b1f24; }
+  .pp h3 { margin: 0 0 2px; font-size: 15px; }
+  .pp .ip { color: #5b6570; font-size: 12px; margin-bottom: 8px; }
+  .pp table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .pp td { padding: 2px 0; } .pp td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .pp canvas { width: 100%; height: 60px; margin-top: 8px; background: #f3f5f7; border-radius: 4px; }
+  .pp .chart-label { font-size: 11px; color: #5b6570; margin-top: 2px; }
+  .pp .actions { display: flex; gap: 6px; margin-top: 10px; }
+  .pp .actions button { background: #eef1f4; color: #1b1f24; border-color: #d5dbe1; padding: 4px 10px; }
+  .pp .actions button.danger { color: #b42318; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; color: #fff; font-size: 12px; }
+
+  /* Formulário */
+  dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); padding: 20px; width: 360px; }
+  dialog::backdrop { background: rgba(0,0,0,.5); }
+  dialog h2 { margin: 0 0 14px; font-size: 16px; }
+  dialog label { display: block; margin-bottom: 10px; color: var(--muted); font-size: 12px; }
+  dialog label input, dialog label select { margin-top: 4px; }
+  dialog .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  dialog .err { color: #ff8a8a; min-height: 18px; font-size: 13px; }
+  dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Monitor de rede</h1>
+  <div class="counts">
+    <span class="count"><span class="dotmini s-up"></span>Ativos <b id="c-up">0</b></span>
+    <span class="count"><span class="dotmini s-warn"></span>Atenção <b id="c-warn">0</b></span>
+    <span class="count"><span class="dotmini s-down"></span>Fora <b id="c-down">0</b></span>
+    <span class="count"><span class="dotmini s-unknown"></span>Sem dados <b id="c-unknown">0</b></span>
+  </div>
+  <div class="spacer"></div>
+  <span id="conn" class="off">conectando…</span>
+  <button id="btn-add" class="primary">+ Adicionar dispositivo</button>
+</header>
+<aside>
+  <div class="search"><input id="q" placeholder="Buscar por nome ou IP…" autocomplete="off"></div>
+  <div id="list"></div>
+</aside>
+<main id="map"></main>
+<div id="banner">Clique no mapa onde fica o dispositivo · Esc para cancelar</div>
+
+<dialog id="dlg">
+  <form id="form" method="dialog">
+    <h2 id="dlg-title">Novo dispositivo</h2>
+    <label>Nome<input name="name" required maxlength="100" placeholder="Torre Centro - AP1"></label>
+    <label>IP<input name="address" required placeholder="10.0.0.1"></label>
+    <label>Tipo
+      <select name="kind">
+        <option value="router">Roteador</option>
+        <option value="switch">Switch</option>
+        <option value="radio">Rádio</option>
+        <option value="olt">OLT</option>
+        <option value="server">Servidor</option>
+        <option value="other">Outro</option>
+      </select>
+    </label>
+    <div class="two">
+      <label>Latitude<input name="lat" required type="number" step="any" min="-90" max="90"></label>
+      <label>Longitude<input name="lng" required type="number" step="any" min="-180" max="180"></label>
+    </div>
+    <label style="display:flex;align-items:center;gap:8px;color:var(--text)"><input name="enabled" type="checkbox" style="width:auto;margin:0" checked> Monitorar</label>
+    <div class="err" id="dlg-err"></div>
+    <div class="buttons">
+      <button type="button" id="dlg-cancel">Cancelar</button>
+      <button type="submit" class="primary">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+"use strict";
+
+const STATE_LABEL = { up: "Ativo", warn: "Atenção", down: "Fora do ar", unknown: "Sem dados" };
+const STATE_ORDER = { down: 0, warn: 1, unknown: 2, up: 3 };
+const KIND_LETTER = { router: "R", switch: "S", radio: "W", olt: "O", server: "V", other: "•" };
+const KIND_LABEL = { router: "Roteador", switch: "Switch", radio: "Rádio", olt: "OLT", server: "Servidor", other: "Outro" };
+const COLORS = { up: "#1f9d55", warn: "#e0a800", down: "#d64545", unknown: "#8a8f98" };
+
+const devices = new Map();   // id -> { ...dados, marker }
+let firstSnapshot = true;
+let addMode = false;
+let editingId = null;
+
+/* ---------- Mapa (trocar este bloco para usar Google Maps) ---------- */
+const map = L.map("map", { zoomControl: true }).setView([-15.78, -47.93], 4);
+const osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "&copy; OpenStreetMap"
+}).addTo(map);
+const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+  maxZoom: 19, attribution: "Imagens &copy; Esri"
+});
+L.control.layers({ "Mapa": osm, "Satélite": sat }).addTo(map);
+
+function makeIcon(d) {
+  const letter = KIND_LETTER[d.kind] || "•";
+  return L.divIcon({
+    className: "dev-icon",
+    html: `<div class="dot s-${d.state}">${letter}</div>`,
+    iconSize: [22, 22], iconAnchor: [11, 11], popupAnchor: [0, -12]
+  });
+}
+
+function createMarker(d) {
+  const m = L.marker([d.lat, d.lng], { icon: makeIcon(d), draggable: true, title: d.name });
+  m.bindTooltip(() => esc(d.name), { direction: "top", offset: [0, -12] });
+  m.bindPopup(() => popupHtml(devices.get(d.id)), { maxWidth: 320 });
+  m.on("popupopen", () => loadHistory(d.id));
+  m.on("dragend", async () => {
+    const { lat, lng } = m.getLatLng();
+    try { await api("PATCH", `/api/devices/${d.id}`, { lat, lng }); }
+    catch (e) { alert("Não foi possível salvar a posição: " + e.message); }
+  });
+  m.addTo(map);
+  return m;
+}
+/* -------------------------------------------------------------------- */
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function ago(ts) {
+  if (!ts) return "—";
+  const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
+  if (s < 60) return `há ${s} s`;
+  if (s < 3600) return `há ${Math.round(s / 60)} min`;
+  if (s < 86400) return `há ${Math.round(s / 3600)} h`;
+  return `há ${Math.round(s / 86400)} d`;
+}
+
+function fmtRtt(d) { return d.rtt_ms == null ? "—" : `${d.rtt_ms} ms`; }
+function fmtLoss(d) { return d.loss == null ? "—" : `${Math.round(d.loss * 100)}%`; }
+
+function popupHtml(d) {
+  return `<div class="pp" data-id="${d.id}">
+    <h3>${esc(d.name)}</h3>
+    <div class="ip">${esc(d.address)} · ${KIND_LABEL[d.kind] || d.kind}${d.enabled ? "" : " · não monitorado"}</div>
+    <table>
+      <tr><td>Status</td><td><span class="badge" style="background:${COLORS[d.state]}">${STATE_LABEL[d.state]}</span></td></tr>
+      <tr><td>Latência</td><td class="v-rtt">${fmtRtt(d)}</td></tr>
+      <tr><td>Perda</td><td class="v-loss">${fmtLoss(d)}</td></tr>
+      <tr><td>Última checagem</td><td class="v-check">${ago(d.last_check)}</td></tr>
+      <tr><td>Mudou de estado</td><td class="v-change">${ago(d.last_change)}</td></tr>
+    </table>
+    <canvas width="500" height="120"></canvas>
+    <div class="chart-label">Latência nas últimas 24 h (vermelho = sem resposta)</div>
+    <div class="actions">
+      <button type="button" onclick="openEdit(${d.id})">Editar</button>
+      <button type="button" class="danger" onclick="removeDevice(${d.id})">Excluir</button>
+    </div>
+  </div>`;
+}
+
+async function loadHistory(id) {
+  try {
+    const rows = await api("GET", `/api/devices/${id}/history?hours=24`);
+    const canvas = document.querySelector(`.pp[data-id="${id}"] canvas`);
+    if (canvas) drawSpark(canvas, rows);
+  } catch (e) { /* sem histórico ainda */ }
+}
+
+function drawSpark(canvas, rows) {
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height, pad = 6;
+  ctx.clearRect(0, 0, W, H);
+  if (!rows.length) {
+    ctx.fillStyle = "#8a8f98"; ctx.font = "22px system-ui"; ctx.fillText("Sem histórico ainda", 16, H / 2 + 8);
+    return;
+  }
+  const t0 = rows[0].ts, t1 = rows[rows.length - 1].ts || t0 + 1;
+  const maxR = Math.max(10, ...rows.map(r => r.rtt_ms || 0));
+  const x = t => pad + (W - 2 * pad) * ((t - t0) / Math.max(1, t1 - t0));
+  const y = v => H - pad - (H - 2 * pad - 10) * (v / maxR);
+  ctx.strokeStyle = "#3b82f6"; ctx.lineWidth = 3; ctx.beginPath();
+  let pen = false;
+  for (const r of rows) {
+    if (r.rtt_ms == null) { pen = false; continue; }
+    if (!pen) { ctx.moveTo(x(r.ts), y(r.rtt_ms)); pen = true; } else ctx.lineTo(x(r.ts), y(r.rtt_ms));
+  }
+  ctx.stroke();
+  ctx.fillStyle = "#d64545";
+  for (const r of rows) if (r.rtt_ms == null) ctx.fillRect(x(r.ts) - 2, H - 10, 4, 8);
+  ctx.fillStyle = "#5b6570"; ctx.font = "20px system-ui"; ctx.fillText(`${Math.round(maxR)} ms`, W - 90, 22);
+}
+
+function refreshPopup(d) {
+  const el = document.querySelector(`.pp[data-id="${d.id}"]`);
+  if (!el) return;
+  el.querySelector(".badge").textContent = STATE_LABEL[d.state];
+  el.querySelector(".badge").style.background = COLORS[d.state];
+  el.querySelector(".v-rtt").textContent = fmtRtt(d);
+  el.querySelector(".v-loss").textContent = fmtLoss(d);
+  el.querySelector(".v-check").textContent = ago(d.last_check);
+  el.querySelector(".v-change").textContent = ago(d.last_change);
+  loadHistory(d.id);
+}
+
+function upsert(data) {
+  const cur = devices.get(data.id);
+  if (cur) {
+    const oldState = cur.state, oldKind = cur.kind;
+    Object.assign(cur, data);
+    cur.marker.setLatLng([cur.lat, cur.lng]);
+    if (oldState !== cur.state || oldKind !== cur.kind) cur.marker.setIcon(makeIcon(cur));
+    refreshPopup(cur);
+  } else {
+    const d = { ...data };
+    devices.set(d.id, d);
+    d.marker = createMarker(d);
+  }
+}
+
+function remove(id) {
+  const d = devices.get(id);
+  if (!d) return;
+  map.removeLayer(d.marker);
+  devices.delete(id);
+}
+
+function render() {
+  const counts = { up: 0, warn: 0, down: 0, unknown: 0 };
+  for (const d of devices.values()) counts[d.state] = (counts[d.state] || 0) + 1;
+  for (const k in counts) document.getElementById("c-" + k).textContent = counts[k];
+
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  const list = [...devices.values()]
+    .filter(d => !q || d.name.toLowerCase().includes(q) || d.address.includes(q))
+    .sort((a, b) => (STATE_ORDER[a.state] - STATE_ORDER[b.state]) || a.name.localeCompare(b.name));
+  document.getElementById("list").innerHTML = list.map(d => `
+    <div class="row" data-id="${d.id}">
+      <span class="dotmini s-${d.state}"></span>
+      <div class="meta"><div class="name">${esc(d.name)}</div><div class="sub">${esc(d.address)}</div></div>
+      <span class="rtt">${d.state === "down" ? "fora" : fmtRtt(d)}</span>
+    </div>`).join("");
+}
+
+document.getElementById("list").addEventListener("click", e => {
+  const row = e.target.closest(".row");
+  if (!row) return;
+  const d = devices.get(Number(row.dataset.id));
+  if (!d) return;
+  map.flyTo([d.lat, d.lng], Math.max(map.getZoom(), 15));
+  d.marker.openPopup();
+});
+document.getElementById("q").addEventListener("input", render);
+
+/* ---------- API e WebSocket ---------- */
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method, headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if (!res.ok) {
+    let msg = res.statusText;
+    try {
+      const j = await res.json();
+      msg = typeof j.detail === "string" ? j.detail : (j.detail || []).map(x => x.msg).join("; ");
+    } catch (_) {}
+    throw new Error(msg);
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+function connect() {
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  const conn = document.getElementById("conn");
+  ws.onopen = () => { conn.textContent = "ao vivo"; conn.classList.remove("off"); };
+  ws.onclose = () => { conn.textContent = "desconectado, tentando de novo…"; conn.classList.add("off"); setTimeout(connect, 3000); };
+  ws.onmessage = ev => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === "snapshot") {
+      const ids = new Set(msg.devices.map(d => d.id));
+      for (const id of [...devices.keys()]) if (!ids.has(id)) remove(id);
+      msg.devices.forEach(upsert);
+      if (firstSnapshot && msg.devices.length) {
+        map.fitBounds(L.latLngBounds(msg.devices.map(d => [d.lat, d.lng])).pad(0.2), { maxZoom: 15 });
+      }
+      firstSnapshot = false;
+    } else if (msg.type === "status") {
+      msg.items.forEach(it => { if (devices.has(it.id)) upsert(it); });
+    } else if (msg.type === "device") {
+      upsert(msg.device);
+    } else if (msg.type === "deleted") {
+      remove(msg.id);
+    }
+    render();
+  };
+}
+
+/* ---------- Adicionar / editar / excluir ---------- */
+const dlg = document.getElementById("dlg");
+const form = document.getElementById("form");
+
+function setAddMode(on) {
+  addMode = on;
+  document.getElementById("map").classList.toggle("adding", on);
+  document.getElementById("banner").style.display = on ? "block" : "none";
+}
+document.getElementById("btn-add").onclick = () => setAddMode(!addMode);
+document.addEventListener("keydown", e => { if (e.key === "Escape") setAddMode(false); });
+
+map.on("click", e => {
+  if (!addMode) return;
+  setAddMode(false);
+  openForm(null, { name: "", address: "", kind: "router", lat: e.latlng.lat.toFixed(6), lng: e.latlng.lng.toFixed(6), enabled: true });
+});
+
+function openForm(id, d) {
+  editingId = id;
+  document.getElementById("dlg-title").textContent = id ? "Editar dispositivo" : "Novo dispositivo";
+  document.getElementById("dlg-err").textContent = "";
+  form.name.value = d.name; form.address.value = d.address; form.kind.value = d.kind;
+  form.lat.value = d.lat; form.lng.value = d.lng; form.enabled.checked = d.enabled;
+  dlg.showModal();
+  form.name.focus();
+}
+
+window.openEdit = id => { const d = devices.get(id); if (d) { map.closePopup(); openForm(id, d); } };
+window.removeDevice = async id => {
+  const d = devices.get(id);
+  if (!d || !confirm(`Excluir "${d.name}" (${d.address})? O histórico dele também será apagado.`)) return;
+  try { await api("DELETE", `/api/devices/${id}`); } catch (e) { alert(e.message); }
+};
+
+document.getElementById("dlg-cancel").onclick = () => dlg.close();
+form.addEventListener("submit", async e => {
+  e.preventDefault();
+  const body = {
+    name: form.name.value.trim(), address: form.address.value.trim(), kind: form.kind.value,
+    lat: parseFloat(form.lat.value), lng: parseFloat(form.lng.value), enabled: form.enabled.checked
+  };
+  try {
+    if (editingId) await api("PATCH", `/api/devices/${editingId}`, body);
+    else await api("POST", "/api/devices", body);
+    dlg.close();
+  } catch (err) {
+    document.getElementById("dlg-err").textContent = err.message;
+  }
+});
+
+setInterval(render, 30000); // atualiza os "há X min" da lista
+connect();
+</script>
+</body>
+</html>
